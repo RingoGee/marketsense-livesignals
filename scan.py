@@ -487,7 +487,7 @@ def main():
         ledger = nscore.update_ledger(ledger, back, now)
     ledger = nscore.update_ledger(ledger, fresh, now)
     write_json(ledger_p, ledger)
-    ns = nscore.compute(ledger, now)
+    ns = nscore.compute(ledger, now, nscore.Prices.load(store / "data/snapshots"))
     write_json(store / "data/nscore.json", ns)
 
     # L4: combined score, labels, alert gate, Telegram (never fails the run)
