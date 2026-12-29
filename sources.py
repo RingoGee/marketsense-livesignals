@@ -75,6 +75,27 @@ SOURCES = [
     dict(name="google_news_in", group="news", market="IN", kind="rss",
          url="https://news.google.com/rss/search?q=NSE+OR+BSE+shares&hl=en-IN&gl=IN&ceid=IN:en"),
 
+    # ── Context: economy, industry, commodities, world (29 Dec 2026) ────────
+    # Feed the daily digest of events (digest.py), never the News score: most name no company.
+    dict(name="et_economy_rss", group="context", market="IN", kind="rss",
+         url="https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms"),
+    dict(name="et_industry_rss", group="context", market="IN", kind="rss",
+         url="https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms"),
+    dict(name="livemint_economy_rss", group="context", market="IN", kind="rss",
+         url="https://www.livemint.com/rss/economy"),
+    dict(name="livemint_industry_rss", group="context", market="IN", kind="rss",
+         url="https://www.livemint.com/rss/industry"),
+    dict(name="livemint_companies_rss", group="context", market="IN", kind="rss",
+         url="https://www.livemint.com/rss/companies"),
+    dict(name="businessline_economy_rss", group="context", market="IN", kind="rss",
+         url="https://www.thehindubusinessline.com/economy/feeder/default.rss"),
+    dict(name="businessline_commodities_rss", group="context", market="IN", kind="rss",
+         url="https://www.thehindubusinessline.com/markets/commodities/feeder/default.rss"),
+    dict(name="bbc_business_rss", group="context", market="US", kind="rss",
+         url="https://feeds.bbci.co.uk/news/business/rss.xml"),
+    dict(name="cnbc_economy_rss", group="context", market="US", kind="rss",
+         url="https://www.cnbc.com/id/20910258/device/rss/rss.html"),
+
     # ── US: filings (core, every scan) ──────────────────────────────────────
     dict(name="edgar_8k", group="core", market="US", kind="rss", session="sec",
          url="https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&company=&dateb=&owner=include&start=0&count=40&output=atom"),

@@ -371,7 +371,7 @@ def gemini_candidates(events):
     out = []
     for ev in events:
         c = ev.get("cls") or {}
-        if ev.get("noise") or c.get("by") != "none" or c.get("rule") == "opaque" or not ev.get("tickers"):
+        if ev["kind"] == "context" or ev.get("noise") or c.get("by") != "none" or c.get("rule") == "opaque" or not ev.get("tickers"):
             continue
         text = ev["title"] if ev["kind"] != "filing" else (ev.get("summary") or "")
         if len(re.findall(r"[A-Za-z]{3,}", text)) < 5:

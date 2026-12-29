@@ -71,6 +71,15 @@ PLAN = {
     "fed_press_rss": ("policy", 60),
     "bea_rss": ("policy", 60),
     "crisil_ratings": ("crisil", 60),
+    "et_economy_rss": ("context", 0),
+    "et_industry_rss": ("context", 0),
+    "livemint_economy_rss": ("context", 0),
+    "livemint_industry_rss": ("context", 0),
+    "livemint_companies_rss": ("context", 0),
+    "businessline_economy_rss": ("context", 0),
+    "businessline_commodities_rss": ("context", 0),
+    "bbc_business_rss": ("context", 60),
+    "cnbc_economy_rss": ("context", 60),
 }
 # EDGAR "current" feeds: ask for the most entries allowed per call so a busy 10 minutes isn't cut off.
 URL_OVERRIDE = {"edgar_8k": ("count=40", "count=100"), "edgar_form4": ("count=40", "count=100")}
@@ -258,6 +267,14 @@ def h_news(src, r, ref):
     return out
 
 
+def h_context(src, r, ref):
+    """Economy, industry and world news for the digest. Its own kind, so it never moves a score."""
+    out = h_news(src, r, ref)
+    for ev in out:
+        ev["kind"] = "context"
+    return out
+
+
 def add_news_tickers(ev, ref, text, headline):
     hits = mp.tickers_from_text(ref, text)
     tick = [tag(t, mk, how) for t, mk, how in hits]
@@ -325,7 +342,7 @@ def h_crisil(src, r, ref):
     return out
 
 
-HANDLERS = dict(crisil=h_crisil, bse=h_bse, edgar=h_edgar, release=h_release, news=h_news, finnhub=h_finnhub, policy=h_policy)
+HANDLERS = dict(crisil=h_crisil, bse=h_bse, edgar=h_edgar, release=h_release, news=h_news, context=h_context, finnhub=h_finnhub, policy=h_policy)
 
 
 # ── clustering: same story from several sources gets one cluster id ─────────
@@ -386,6 +403,12 @@ def main():
     events = load_json(store / "data/events.json", [])
     for e in events:  # events stored before L2 have no classification yet
         e.setdefault("cls", cl.classify(e))
+    for e in events:  # items stored before the sister-company rule (29 Dec 2026)
+        if e["market"] == "IN" and e["tickers"] and all(t["method"] == "name_match" for t in e["tickers"]):
+            new = mp.relabel(ref, e["title"], [t["ticker"] for t in e["tickers"]])
+            if new is not None:
+                e["tickers"] = [tag(t, "IN", "name_match") for t in new]
+                e["map_status"] = "mapped" if new else "none"
     by_name = {s["name"]: s for s in SOURCES}
     only = [f for f in args.only.split(",") if f]
 
@@ -485,6 +508,9 @@ def main():
             ev.setdefault("cls", cl.classify(ev))
         log(f"ledger: seeding from {len(back)} archived events")
         ledger = nscore.update_ledger(ledger, back, now)
+    ledger, moved = nscore.relabel_ledger(ledger, lambda title, ts: mp.relabel(ref, title, ts))
+    if moved:
+        log(f"ledger: {moved} stored headlines moved to the right company")
     ledger = nscore.update_ledger(ledger, fresh, now)
     write_json(ledger_p, ledger)
     ns = nscore.compute(ledger, now, nscore.Prices.load(store / "data/snapshots"))
@@ -591,8 +617,9 @@ def mapping_stats(arch: Path, now):
     """24h view. Filings (BSE, EDGAR) carry IDs, so unmapped there is a real miss (target < 2%).
     Releases and news may be about private firms or the market, so only a match rate is reported."""
     since = now - timedelta(hours=24)
-    groups = {"filings": {}, "releases": {}, "news": {}, "policy": {}, "ratings": {}}
-    gmap = {"filing": "filings", "release": "releases", "news": "news", "policy": "policy", "rating": "ratings"}
+    groups = {"filings": {}, "releases": {}, "news": {}, "policy": {}, "ratings": {}, "context": {}}
+    gmap = {"filing": "filings", "release": "releases", "news": "news", "policy": "policy", "rating": "ratings",
+            "context": "context"}
     per_source = {}
     for p in sorted(arch.glob("*.jsonl"))[-3:]:
         for line in p.read_text(encoding="utf-8").splitlines():

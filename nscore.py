@@ -35,6 +35,7 @@ CRED = {
     "et_markets_rss": 0.6, "livemint_markets_rss": 0.6, "business_standard_rss": 0.6, "finnhub_news": 0.6,
     "google_news_in": 0.5, "google_news_us": 0.5,
 }
+IN_NEWS = {"et_markets_rss", "livemint_markets_rss", "business_standard_rss", "google_news_in"}
 CAMPAIGN = {"buyback", "bonus_split", "dividend", "results"}
 CAMPAIGN_GAP = timedelta(days=21)
 REACT_ITEMS = timedelta(days=10)   # how far past a results preview the actual print may be
@@ -51,7 +52,7 @@ def _dt(s):
 def ledger_rows(ev):
     """Scored rows for one classified event: one per ticker, only if it moves N."""
     c = ev.get("cls") or {}
-    if ev.get("noise") or not c.get("dir") or not c.get("mag") or not ev.get("tickers"):
+    if ev["kind"] == "context" or ev.get("noise") or not c.get("dir") or not c.get("mag") or not ev.get("tickers"):
         return []
     eq = [t for t in ev["tickers"] if t.get("security", "equity") == "equity"][:3]
     if not eq:
@@ -79,6 +80,25 @@ def update_ledger(ledger, events, now):
                 ledger.append(r)
                 have.add((r["id"], r["t"]))
     return [r for r in ledger if now - _dt(r["ts"]) < KEEP]
+
+
+def relabel_ledger(ledger, fix):
+    """Move stored India news rows to the right company. fix(title, tickers) → new tickers or None.
+    Returns (ledger, items changed); a second pass changes nothing."""
+    items = {}
+    for r in ledger:
+        if r["m"] == "IN" and r["src"] in IN_NEWS:
+            items.setdefault(r["id"], []).append(r)
+    new = {i: t for i, rows in items.items() if (t := fix(rows[0]["title"], [r["t"] for r in rows])) is not None}
+    out, done = [], set()
+    for r in ledger:
+        if r["id"] not in new or r["src"] not in IN_NEWS:
+            out.append(r)
+        elif r["id"] not in done:
+            done.add(r["id"])
+            ts = new[r["id"]]
+            out += [dict(r, t=t, nm="", w=round(1.0 / len(ts), 3)) for t in ts]
+    return out, len(new)
 
 
 class Prices:

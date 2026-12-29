@@ -82,6 +82,8 @@ class RefData:
         self.us_single_ok: set[str] = set()       # one-word US names safe in headlines (top 500 by size)
         self.in_nse_names: dict[str, str] = {}    # normalised NSE name -> SYMBOL.NS (static list)
         self.in_symbols: set[str] = set()
+        self.in_prefix: dict[str, set] = {}       # leading words of longer India names -> tickers
+        self.in_prefix_n = -1
         self._load()
 
     def _fresh(self, path: Path):
@@ -244,9 +246,29 @@ _TICK_STOCK = re.compile(r"\b([A-Z]{2,5})\s+(?:stock|shares)\b", re.I)
 _CAPS = re.compile(r"(?<![A-Za-z&])([A-Z][A-Z&]{2,11})(?![A-Za-z])")
 
 
-def tickers_in_headline(ref: RefData, headline: str, market: str, limit=3):
+def _sister(ref: RefData, words, i, n, k, hit):
+    """A short India name can sit inside a separately listed company's name (29 Dec 2026).
+    "Vedanta Aluminium" is Vedanta Aluminium Metal, not Vedanta: if the match plus the next word
+    starts exactly one company's name, use that company. "Vedanta Group" is none of them."""
+    if ref.in_prefix_n != len(ref.in_names):      # names are added while a scan runs
+        ref.in_prefix, ref.in_prefix_n = {}, len(ref.in_names)
+        for name, t in ref.in_names.items():
+            toks = name.split()
+            for j in range(1, len(toks)):
+                ref.in_prefix.setdefault(" ".join(toks[:j]), set()).add(t)
+    near = words[i:i + n + 1]
+    if len(k.split()) == 1 and any(w.lower() == "group" for w in near) and len(ref.in_prefix.get(k, ())) >= 2:
+        return None
+    if len(near) > n:
+        longer = norm_name(" ".join(near[:-1] + [re.sub(r"'s$", "", near[-1])]))
+        if longer != k and len(ref.in_prefix.get(longer, ())) == 1:
+            return next(iter(ref.in_prefix[longer]))
+    return hit
+
+
+def tickers_in_headline(ref: RefData, headline: str, market: str, limit=3, sisters=True):
     """Conservative: explicit ticker forms first, then an exact normalised match of a capitalised
-    span against the name index."""
+    span against the name index. sisters=False gives the pre-29 Dec 2026 matching (see relabel)."""
     idx = ref.in_names if market == "IN" else ref.us_names
     found = []
     h = headline or ""
@@ -268,6 +290,10 @@ def tickers_in_headline(ref: RefData, headline: str, market: str, limit=3):
                 if _distinctive(k) and k in idx and (
                         market == "IN" or len(k.split()) > 1 or k in ref.us_single_ok):
                     hit = idx[k]
+                    if market == "IN" and sisters:
+                        hit = _sister(ref, words, i, n, k, hit)
+                        if hit is None:
+                            continue
                     break
             if hit:
                 if hit not in found:
@@ -276,3 +302,13 @@ def tickers_in_headline(ref: RefData, headline: str, market: str, limit=3):
         if len(found) >= limit:
             break
     return found
+
+
+def relabel(ref: RefData, title: str, tickers: list[str]):
+    """Corrected tickers for a stored India headline, or None if the sister-company rule doesn't
+    change it. Only touches items the old name match labelled."""
+    old = tickers_in_headline(ref, title, "IN", sisters=False)
+    if set(old) != set(tickers):
+        return None
+    new = tickers_in_headline(ref, title, "IN")
+    return new if set(new) != set(old) else None

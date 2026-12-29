@@ -326,15 +326,91 @@ def fpi_flows(history, now):
     return dict(asof=day, net_5d_cr=round(net5, 2), days_in_5d=len(last5), mood=mood, daily=daily), "ok"
 
 
+# ── 5. snapshots must hold the previous close ───────────────────────────────
+SNAP_BEFORE = (9, 15)          # IST. Later on a weekday the screener's Indian prices are live or a day ahead
+# Days whose last run was after 09:15 IST (found 29 Dec 2026): a backup run overwrote the early one.
+LATE_DAYS = ["2026-11-27", "2026-12-01", "2026-12-02", "2026-12-04", "2026-12-08", "2026-12-09", "2026-12-10",
+             "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-29"]
+
+
+def is_late(now):
+    t = now.astimezone(IST)
+    return t.weekday() < 5 and (t.hour, t.minute) >= SNAP_BEFORE
+
+
+def last_close_before(series, day):
+    """series: [(date, close)] oldest first. The last close of a session dated before `day`."""
+    prev = [c for d, c in series if d < day and num(c)]
+    return float(prev[-1]) if prev else None
+
+
+def daily_closes(symbols, start):
+    """{symbol: [(YYYY-MM-DD, close)]} from Yahoo, not dividend-adjusted."""
+    out = {}
+    for i in range(0, len(symbols), 400):
+        part = symbols[i:i + 400]
+        try:
+            df = yf.download(part, start=start, auto_adjust=False, progress=False, threads=4)["Close"]
+        except Exception as e:  # noqa: BLE001
+            log(f"closes: batch {i}: {type(e).__name__}")
+            continue
+        for s in df.columns:
+            col = df[s].dropna()
+            out[s] = [(d.strftime("%Y-%m-%d"), float(c)) for d, c in col.items()]
+        time.sleep(1)
+    return out
+
+
+def with_true_closes(snap, day, closes, yf_of):
+    """Copy of a snapshot with prices replaced by the last close before `day`; None if under 90% found."""
+    out, hit = {}, 0
+    for t, (f, m, _) in snap.items():
+        px = last_close_before(closes.get(yf_of(t), []), day)
+        hit += px is not None
+        out[t] = [f, m, px]
+    return out if snap and hit >= 0.9 * len(snap) else None
+
+
+def yahoo_symbol(t):
+    return t if t.endswith((".NS", ".BO")) else t.replace(".", "-")
+
+
+def repair_snapshots(store, out):
+    snaps = {d: load_json(store / f"data/snapshots/{d}.json", None) for d in LATE_DAYS}
+    snaps = {d: s for d, s in snaps.items() if s}
+    syms = sorted({yahoo_symbol(t) for s in snaps.values() for t in s})
+    start = (datetime.fromisoformat(min(snaps)) - timedelta(days=10)).strftime("%Y-%m-%d")
+    closes = daily_closes(syms, start)
+    log(f"repair: closes for {len(closes)} of {len(syms)} symbols")
+    done = 0
+    for d, s in snaps.items():
+        fixed = with_true_closes(s, d, closes, yahoo_symbol)
+        if fixed is None:
+            log(f"repair: {d} skipped, too few closes")
+            continue
+        moved = sum(1 for t in s if s[t][2] and fixed[t][2] and abs(fixed[t][2] / s[t][2] - 1) > 0.002)
+        write_json(out / f"data/snapshots/{d}.json", fixed)
+        log(f"repair: {d} rewritten; {moved} of {len(s)} prices changed by more than 0.2%")
+        done += 1
+    return done
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", default="store", help="read caches from here")
     ap.add_argument("--out", default="out", help="write results here")
     ap.add_argument("--fund-budget", type=int, default=FUND_BUDGET_S)
+    ap.add_argument("--force", action="store_true", help="run even if today's scores are already published")
+    ap.add_argument("--repair-snapshots", action="store_true", help="rewrite LATE_DAYS with true closes, then stop")
     args = ap.parse_args()
     store, out = Path(args.store), Path(args.out)
     now = datetime.now(UTC)
+    if args.repair_snapshots:
+        return 0 if repair_snapshots(store, out) else 1
+    if not args.force and load_json(store / "state/nightly.json", {}).get("ist_date") == now.astimezone(IST).strftime("%Y-%m-%d"):
+        log("today's scores are already published; nothing to do")
+        return 0
     globals()["FUND_BUDGET_S"] = args.fund_budget
 
     t0 = time.time()
@@ -359,8 +435,14 @@ def main():
                 liquid_us=len(uni) - nin, with_F=nF, with_M=nM, fundamentals=fstat,
                 floor=FLOOR, group_min=GROUP_MIN, m_weights=M_WEIGHTS, seconds=round(time.time() - t0))
     write_json(out / "data/scores.json", dict(meta=meta, tickers=scores))
-    write_json(out / f"data/snapshots/{day}.json",
-               {t: [s["F"], s["M"], s["price"]] for t, s in scores.items()})
+    snap = {t: [s["F"], s["M"], s["price"]] for t, s in scores.items()}
+    if is_late(now):
+        start = (now - timedelta(days=14)).strftime("%Y-%m-%d")
+        closes = daily_closes([u["yf"] for u in uni.values()], start)
+        snap = with_true_closes(snap, day, closes, lambda t: uni[t]["yf"])
+        log("late run: snapshot uses the previous close" if snap else "late run: closes unavailable, no snapshot today")
+    if snap:
+        write_json(out / f"data/snapshots/{day}.json", snap)
     log(f"scored: F for {nF}, M for {nM} of {len(uni)} liquid stocks")
 
     flows, note = fpi_flows(load_json(store / "data/flows.json", {}), now)

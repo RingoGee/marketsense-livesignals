@@ -3,7 +3,11 @@ name: Nightly (L3 F + M scores)
 # Started by scan.yml once a day after 03:30 IST (GitHub's own cron is unreliable on this account,
 # PLAN §18); the schedule below is only a backup.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "Extra arguments, e.g. --repair-snapshots or --force"
+        default: ""
   schedule:
     - cron: "0 22 * * *"            # 03:30 IST
 concurrency:
@@ -25,14 +29,21 @@ jobs:
       - name: Read caches from gh-pages
         run: git clone -q --depth 1 --branch gh-pages "https://github.com/${{ github.repository }}.git" store || mkdir -p store
       - name: Score
-        run: python nightly.py --store store --out out
+        id: score
+        env:
+          ARGS: ${{ inputs.args }}
+        run: |
+          python nightly.py --store store --out out $ARGS
+          if [ -d out ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
       - name: Summary
+        if: steps.score.outputs.changed == 'true'
         run: |
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
-          cat out/state/nightly.json >> "$GITHUB_STEP_SUMMARY"
+          cat out/state/nightly.json >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           echo '' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Publish to gh-pages
+        if: steps.score.outputs.changed == 'true'
         run: bash publish.sh out "nightly $(date -u +%Y-%m-%dT%H:%MZ)" overlay
         env:
           REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
