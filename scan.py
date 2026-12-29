@@ -40,6 +40,7 @@ import classify as cl
 import combine
 import mapping as mp
 import nscore
+import shadow
 from rss import parse_feed
 from sources import SOURCES
 
@@ -523,6 +524,13 @@ def main():
         l4 = dict(note=f"error: {type(e).__name__}: {e}"[:200])
         log(f"L4 error: {l4['note']}")
 
+    # Silent test scores (shadow.py): written beside the live ones, never read by them, never fails the run
+    try:
+        test = shadow.run(store, ns, fresh, lambda: archive_events(arch, ARCHIVE_DAYS), now, log)
+    except Exception as e:  # noqa: BLE001
+        test = dict(note=f"error: {type(e).__name__}: {e}"[:200])
+        log(f"shadow error: {test['note']}")
+
     seen = {k: v for k, v in seen.items() if v and now - parse_iso(v) < SEEN_KEEP}
     write_json(store / "state/seen.json", seen)
     write_json(store / "data/health.json", health)
@@ -532,7 +540,7 @@ def main():
     stats.update(run_utc=iso(now), new_this_run=len(fresh), events_48h=len(keep),
                  classification=class_stats(arch, now), gemini=dict(gstate, note=gnote),
                  nscore_tickers=len(ns["tickers"]), ledger_rows=len(ledger),
-                 runs=run_log(store, now), l4=l4)
+                 runs=run_log(store, now), l4=l4, shadow=test)
     write_json(store / "data/stats.json", stats)
     if nightly_due(store, now):
         log("nightly: due, requesting a run")
